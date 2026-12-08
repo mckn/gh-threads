@@ -461,6 +461,124 @@ export class SecurityMirrorDepsFilter implements NotificationFilter {
   }
 }
 
+export class NoisyTeamReviewRequestFilter implements NotificationFilter {
+  // Teams so large that a review request through them does not mean the
+  // current user personally needs to act. Matched by org and team slug.
+  private static readonly NOISY_TEAMS = [{ org: "grafana", slug: "data-sources" }];
+
+  private logger: Logger;
+  private currentUser: string;
+  private getUserTeams: () => GitHubTeam[] | null;
+  private listReviewers: (
+    owner: string,
+    repo: string,
+    pullNumber: number
+  ) => Promise<string[]>;
+
+  constructor(
+    currentUser: string,
+    logger: Logger,
+    getUserTeams: () => GitHubTeam[] | null,
+    listReviewers: (
+      owner: string,
+      repo: string,
+      pullNumber: number
+    ) => Promise<string[]>
+  ) {
+    this.currentUser = currentUser;
+    this.logger = logger;
+    this.getUserTeams = getUserTeams;
+    this.listReviewers = listReviewers;
+  }
+
+  async shouldMarkAsDone(
+    notification: GitHubNotification,
+    prDetails?: PullRequestDetails
+  ): Promise<boolean> {
+    if (notification.subject.type !== "PullRequest" || !prDetails) {
+      return false;
+    }
+
+    // Only act on threads we follow because of a review request. Any other
+    // reason (author, mention, team_mention, comment, assign, manual, ...)
+    // means something ties the user to the PR, so keep it.
+    if (notification.reason !== "review_requested") {
+      return false;
+    }
+
+    if (prDetails.user.login === this.currentUser) {
+      return false;
+    }
+
+    if (prDetails.assignees.some((a) => a.login === this.currentUser)) {
+      return false;
+    }
+
+    if (prDetails.requested_reviewers.some((r) => r.login === this.currentUser)) {
+      return false;
+    }
+
+    const org = notification.repository.owner.login;
+    const isNoisy = (slug: string) =>
+      NoisyTeamReviewRequestFilter.NOISY_TEAMS.some(
+        (t) => t.org === org && t.slug === slug
+      );
+
+    // Keep the thread if any team of the user, other than a noisy one, is
+    // still requested. GitHub removes a team from requested_teams once a
+    // member reviews, so an empty list (or only noisy teams) means the
+    // request that notified us is either noisy or already handled.
+    const otherRequestedTeams = (prDetails.requested_teams ?? []).filter(
+      (t) => !isNoisy(t.slug)
+    );
+    if (otherRequestedTeams.length > 0) {
+      const userTeams = this.getUserTeams();
+      if (userTeams === null) {
+        // Team data is unknown, so we cannot rule out one of the user's teams.
+        return false;
+      }
+      const isMyTeamRequested = otherRequestedTeams.some((requested) =>
+        userTeams.some(
+          (mine) => mine.organization.login === org && mine.slug === requested.slug
+        )
+      );
+      if (isMyTeamRequested) {
+        this.logger.debug(
+          `A team of ${this.currentUser} is requested on PR ${prDetails.number}, not marking as done`
+        );
+        return false;
+      }
+    }
+
+    // Last, and only when everything else passed: the user already took part
+    // by submitting a review. This costs an API call.
+    try {
+      const reviewers = await this.listReviewers(
+        org,
+        notification.repository.name,
+        prDetails.number
+      );
+      if (reviewers.includes(this.currentUser)) {
+        this.logger.debug(
+          `User ${this.currentUser} already reviewed PR ${prDetails.number}, not marking as done`
+        );
+        return false;
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Could not list reviews for PR ${prDetails.number}, not marking as done:`,
+        error
+      );
+      return false;
+    }
+
+    this.logger.info(
+      `PR ${prDetails.number} requests review only through a noisy team (or the team request is done), marking as done`
+    );
+    return true;
+  }
+}
+
 export class CompositeFilter implements NotificationFilter {
   private filters: NotificationFilter[];
   private logger: Logger;
@@ -470,13 +588,13 @@ export class CompositeFilter implements NotificationFilter {
     this.logger = logger;
   }
 
-  shouldMarkAsDone(
+  async shouldMarkAsDone(
     notification: GitHubNotification,
     prDetails?: PullRequestDetails
-  ): boolean {
+  ): Promise<boolean> {
     // If any filter says we should mark as done, we mark it as done
     for (const filter of this.filters) {
-      if (filter.shouldMarkAsDone(notification, prDetails)) {
+      if (await filter.shouldMarkAsDone(notification, prDetails)) {
         this.logger.debug(
           `Filter ${filter.constructor.name} says to mark notification ${notification.id} as done`
         );

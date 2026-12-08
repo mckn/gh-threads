@@ -7,6 +7,7 @@ import {
   PluginsPlatformBotPRFilter,
   ReleasePleasePRFilter,
   SecurityMirrorDepsFilter,
+  NoisyTeamReviewRequestFilter,
 } from "./notification-filters";
 import { GitHubNotification, GitHubTeam, Logger } from "./types";
 import { TeamCacheManager } from "./cache";
@@ -45,6 +46,13 @@ export class NotificationProcessor {
     const dependabotFilter = new DependabotPRFilter(currentUser, logger);
     const releasePleaseFilter = new ReleasePleasePRFilter(currentUser, logger);
     const securityMirrorDepsFilter = new SecurityMirrorDepsFilter(logger);
+    const noisyTeamFilter = new NoisyTeamReviewRequestFilter(
+      currentUser,
+      logger,
+      () => this.userTeams,
+      (owner, repo, pullNumber) =>
+        this.githubClient.listReviewerLogins(owner, repo, pullNumber)
+    );
     this.filter = new CompositeFilter(
       [
         prFilter,
@@ -53,6 +61,7 @@ export class NotificationProcessor {
         ppbotFilter,
         releasePleaseFilter,
         securityMirrorDepsFilter,
+        noisyTeamFilter,
       ],
       logger
     );
@@ -106,7 +115,7 @@ export class NotificationProcessor {
           }
 
           // Check if we should mark this thread as done
-          if (this.filter.shouldMarkAsDone(notification, prDetails)) {
+          if (await this.filter.shouldMarkAsDone(notification, prDetails)) {
             if (this.dryRun) {
               this.logger.info(
                 `[DRY RUN] Would mark thread as done: ${notification.subject.title}`

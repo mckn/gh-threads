@@ -45,6 +45,7 @@ export interface PullRequestDetails {
   }>;
   requested_teams: Array<{
     name: string;
+    slug: string;
     id: number;
   }>;
   assignees: Array<{
@@ -67,7 +68,7 @@ export interface NotificationFilter {
   shouldMarkAsDone(
     notification: GitHubNotification,
     prDetails?: PullRequestDetails
-  ): boolean;
+  ): boolean | Promise<boolean>;
 }
 
 export interface Logger {

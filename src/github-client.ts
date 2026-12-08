@@ -48,6 +48,21 @@ export class GitHubClient {
     }
   }
 
+  async listReviewerLogins(
+    owner: string,
+    repo: string,
+    pullNumber: number
+  ): Promise<string[]> {
+    this.logger.debug(`Fetching reviews for ${owner}/${repo}#${pullNumber}`);
+    const reviews = await this.octokit.paginate(this.octokit.rest.pulls.listReviews, {
+      owner,
+      repo,
+      pull_number: pullNumber,
+      per_page: 100,
+    });
+    return reviews.map((review) => review.user?.login).filter((login): login is string => !!login);
+  }
+
   async markThreadAsDone(threadId: string): Promise<void> {
     try {
       this.logger.debug(`Marking thread ${threadId} as done`);

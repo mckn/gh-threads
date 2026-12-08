@@ -14,6 +14,7 @@ Automatically mark GitHub threads as "done" when they don't require any action f
 
 - **Pull Request Threads**: Marks as done if the PR is already merged or closed AND you're not a direct reviewer (individual or team-based)
 - **Release-please PRs**: Marks as done if a bot opened the PR from a `release-please--` branch AND you're not assigned to it (being a requested reviewer does not keep it)
+- **Noisy team review requests**: Marks as done if you got the notification only because a large team (today: `grafana/data-sources`) was asked to review. It keeps the thread if you are the author, are assigned, are requested directly, have another of your teams requested, have already reviewed, or if the notification reason is anything other than `review_requested` (for example a mention or a comment). It also marks as done when the team request is gone because a team member already reviewed.
 - **Renovate PRs**: Marks as done if the PR is opened by Renovate (renovate-sh-app or renovate[bot]) AND you're not a direct reviewer (individual or team-based)
 
 ## Setup
